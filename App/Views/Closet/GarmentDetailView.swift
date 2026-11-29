@@ -6,7 +6,7 @@ struct GarmentDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let garmentID: UUID
 
-    @State private var editorTab: Int?
+    @State private var showEdgeEditor = false
     @State private var confirmDelete = false
 
     var body: some View {
@@ -71,20 +71,16 @@ struct GarmentDetailView: View {
                         model.toggleInStudio(garment)
                         model.selectedTab = .studio
                     } label: {
-                        Label(model.studio.contains(garment.id) ? "In your Studio outfit" : "Wear in Studio", systemImage: "figure.stand")
+                        Label(model.studio.contains(garment.id) ? "Wearing it in Mix" : "Try it on", systemImage: "figure.stand")
                     }
                     .buttonStyle(.brandPrimary)
                     .disabled(model.studio.contains(garment.id))
                     .accessibilityIdentifier("detail.wear")
 
-                    HStack(spacing: 10) {
-                        Button { editorTab = 0 } label: { Label("Edges", systemImage: "wand.and.stars") }
-                            .buttonStyle(.brandSecondary)
-                            .accessibilityIdentifier("detail.editEdges")
-                        Button { editorTab = 1 } label: { Label("Fit guides", systemImage: "ruler") }
-                            .buttonStyle(.brandSecondary)
-                            .accessibilityIdentifier("detail.editFit")
-                    }
+                    Button { showEdgeEditor = true } label: { Label("Clean up edges", systemImage: "wand.and.stars") }
+                        .buttonStyle(.brandSecondary)
+                        .disabled(garment.sourceFile == nil || garment.maskFile == nil)
+                        .accessibilityIdentifier("detail.editEdges")
                     Button(role: .destructive) { confirmDelete = true } label: {
                         Label("Delete piece", systemImage: "trash")
                     }
@@ -94,8 +90,8 @@ struct GarmentDetailView: View {
             }
             .padding(16)
         }
-        .sheet(item: Binding(get: { editorTab.map(EditorTab.init) }, set: { editorTab = $0?.value })) { tab in
-            GarmentEditorSheet(garment: garment, initialTab: tab.value)
+        .sheet(isPresented: $showEdgeEditor) {
+            GarmentEditorSheet(garment: garment)
         }
         .confirmationDialog("Delete \(garment.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -105,11 +101,6 @@ struct GarmentDetailView: View {
         } message: {
             Text("It will also be removed from any outfits.")
         }
-    }
-
-    private struct EditorTab: Identifiable {
-        let value: Int
-        var id: Int { value }
     }
 
     private func binding<Value>(_ garment: Garment, _ keyPath: WritableKeyPath<Garment, Value>) -> Binding<Value> {

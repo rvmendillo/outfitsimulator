@@ -1,22 +1,17 @@
 import OutfitKit
 import SwiftUI
 
+/// Mix & match: tap pieces to put them on or take them off. Every piece is
+/// placed and sized automatically from the user's proportions.
 struct StudioView: View {
     @EnvironmentObject private var model: AppModel
 
-    @State private var selection: UUID?
     @State private var trayCategory: GarmentCategory?
     @State private var showGuides = false
     @State private var showSave = false
     @State private var outfitName = ""
     @State private var shareItem: IdentifiableImage?
-    @State private var fitEditorGarment: Garment?
     @State private var shuffleSeed: UInt64 = 1
-
-    // Gesture state
-    @State private var dragStart: ItemAdjustment?
-    @State private var pinchStart: ItemAdjustment?
-    @State private var rotateStart: ItemAdjustment?
 
     var body: some View {
         NavigationStack {
@@ -40,48 +35,31 @@ struct StudioView: View {
             .sheet(item: $shareItem) { item in
                 ShareSheet(items: [item.image])
             }
-            .sheet(item: $fitEditorGarment) { garment in
-                GarmentEditorSheet(garment: garment, initialTab: 1)
-            }
-            .onChange(of: model.studio.id) { _, _ in selection = nil }
         }
     }
 
     // MARK: Canvas
 
     private var canvasArea: some View {
-        GeometryReader { geo in
-            let scene = model.studioScene()
-            let rect = CanvasMapping.standardBodyRect(for: scene.avatar)
-            let mapping = CanvasMapping(bodyRect: rect, canvasSize: geo.size, padding: 0.04)
-            ZStack(alignment: .top) {
-                OutfitCanvas(scene: scene, images: model.layerImages(for: scene), style: model.avatarStyle,
-                             selection: selection.map { .garment($0) }, bodyRect: rect,
-                             guides: showGuides ? Guides.proportion(for: scene.avatar) : [])
-                    .contentShape(Rectangle())
-                    .gesture(SpatialTapGesture().onEnded { value in
-                        select(at: value.location, scene: scene, mapping: mapping)
-                    })
-                    .simultaneousGesture(dragGesture(scene: scene, mapping: mapping))
-                    .simultaneousGesture(pinchGesture)
-                    .simultaneousGesture(rotateGesture)
-                    .accessibilityIdentifier("studio.canvas")
-
-                if model.studio.items.isEmpty {
-                    hint("Tap clothes below to try them on", symbol: "hand.tap")
-                } else if let selection, let garment = model.garment(selection) {
-                    selectionBar(garment)
-                } else if !model.profile.hasFace {
-                    Button {
-                        model.selectedTab = .me
-                    } label: {
-                        hint("Add your face in Me to see yourself", symbol: "person.crop.circle.badge.plus")
-                    }
-                    .buttonStyle(.plain)
+        let scene = model.studioScene()
+        return ZStack(alignment: .top) {
+            OutfitCanvas(scene: scene, images: model.layerImages(for: scene), style: model.avatarStyle,
+                         bodyRect: CanvasMapping.standardBodyRect(for: scene.avatar),
+                         guides: showGuides ? Guides.proportion(for: scene.avatar) : [])
+                .accessibilityIdentifier("studio.canvas")
+            if model.studio.items.isEmpty {
+                hint("Tap clothes below to try them on", symbol: "hand.tap")
+            } else if model.profile.face == nil {
+                Button {
+                    model.selectedTab = .me
+                } label: {
+                    hint("Add your face in Me to see yourself", symbol: "person.crop.circle.badge.plus")
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.top, 4)
         }
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func hint(_ text: String, symbol: String) -> some View {
@@ -93,93 +71,6 @@ struct StudioView: View {
             .padding(.top, 8)
     }
 
-    private func selectionBar(_ garment: Garment) -> some View {
-        HStack(spacing: 4) {
-            Text(garment.name).font(.footnote.weight(.semibold)).lineLimit(1).padding(.leading, 10)
-            Spacer(minLength: 4)
-            barButton("arrow.up.square", "Bring forward") { model.moveLayer(garment.id, direction: 1) }
-            barButton("arrow.down.square", "Send backward") { model.moveLayer(garment.id, direction: -1) }
-            barButton("ruler", "Fit guides") { fitEditorGarment = garment }
-            barButton("arrow.counterclockwise", "Reset position") { model.setAdjustment(.identity, for: garment.id) }
-            barButton("xmark.circle", "Take off") {
-                model.removeFromStudio(garment.id)
-                selection = nil
-            }
-        }
-        .padding(6)
-        .background(Capsule().fill(.ultraThinMaterial))
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("studio.selectionBar")
-    }
-
-    private func barButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.body.weight(.semibold)).frame(width: 36, height: 32)
-        }
-        .accessibilityLabel(label)
-    }
-
-    private func select(at location: CGPoint, scene: OutfitScene, mapping: CanvasMapping) {
-        let body = mapping.toBody(location)
-        let hit = scene.hitTest(body) { layer, pixel in
-            guard let mask = model.hitMask(for: layer.content) else { return 1 }
-            let x = Int(Double(pixel.x) / Double(layer.imageSize.width) * Double(mask.width))
-            let y = Int(Double(pixel.y) / Double(layer.imageSize.height) * Double(mask.height))
-            guard x >= 0, y >= 0, x < mask.width, y < mask.height else { return 0 }
-            return Double(mask[x, y]) / 255
-        }
-        if let hit, case let .garment(id) = hit.content {
-            selection = selection == id ? nil : id
-        } else {
-            selection = nil
-        }
-    }
-
-    private func dragGesture(scene: OutfitScene, mapping: CanvasMapping) -> some Gesture {
-        DragGesture(minimumDistance: 6)
-            .onChanged { value in
-                if dragStart == nil {
-                    if selection == nil { select(at: value.startLocation, scene: scene, mapping: mapping) }
-                    guard let id = selection else { return }
-                    dragStart = model.adjustment(for: id)
-                }
-                guard let id = selection, let start = dragStart else { return }
-                var adjustment = start
-                adjustment.offset = start.offset + CGPoint(x: Double(value.translation.width) / mapping.scale,
-                                                           y: Double(value.translation.height) / mapping.scale)
-                model.setAdjustment(adjustment, for: id)
-            }
-            .onEnded { _ in dragStart = nil }
-    }
-
-    private var pinchGesture: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                guard let id = selection else { return }
-                if pinchStart == nil { pinchStart = model.adjustment(for: id) }
-                guard let start = pinchStart else { return }
-                var adjustment = model.adjustment(for: id)
-                adjustment.scale = start.scale * Double(value.magnification)
-                model.setAdjustment(adjustment, for: id)
-            }
-            .onEnded { _ in pinchStart = nil }
-    }
-
-    private var rotateGesture: some Gesture {
-        RotateGesture()
-            .onChanged { value in
-                guard let id = selection else { return }
-                if rotateStart == nil { rotateStart = model.adjustment(for: id) }
-                guard let start = rotateStart else { return }
-                var adjustment = model.adjustment(for: id)
-                adjustment.rotation = start.rotation + value.rotation.radians
-                model.setAdjustment(adjustment, for: id)
-            }
-            .onEnded { _ in rotateStart = nil }
-    }
-
     // MARK: Tray
 
     private var tray: some View {
@@ -189,7 +80,7 @@ struct StudioView: View {
             if categories.isEmpty {
                 VStack(spacing: 10) {
                     Text("Your closet is empty").font(.headline)
-                    Button("Add clothes") { model.selectedTab = .closet }
+                    Button("Add clothes") { model.selectedTab = .outfits }
                         .buttonStyle(.brandPrimary)
                         .frame(maxWidth: 220)
                 }
@@ -212,7 +103,6 @@ struct StudioView: View {
                         ForEach(model.garments(in: current)) { garment in
                             Button {
                                 model.toggleInStudio(garment)
-                                selection = nil
                             } label: {
                                 GarmentCard(garment: garment, isSelected: model.studio.contains(garment.id), compact: true)
                                     .frame(width: 84, height: 84)
@@ -250,7 +140,7 @@ struct StudioView: View {
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Menu {
-                Button { model.newStudio(); selection = nil } label: { Label("New outfit", systemImage: "plus") }
+                Button { model.newStudio() } label: { Label("Start over", systemImage: "plus") }
                 Toggle(isOn: $showGuides) { Label("Proportion guides", systemImage: "ruler") }
                 Button { model.selectedTab = .me } label: { Label("Body & face settings", systemImage: "person.crop.circle") }
             } label: {
@@ -289,26 +179,20 @@ struct StudioView: View {
     }
 
     private func suggestedName() -> String {
-        let names = model.studio.items.compactMap { model.garment($0.garmentID) }
-            .filter { $0.category.isCore }
-            .map { ColorNaming.name(for: $0.dominantColor) }
-        let unique = names.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-        return unique.isEmpty ? "Outfit \(model.library.outfits.count + 1)" : unique.prefix(2).joined(separator: " & ") + " look"
+        let pieces = model.studio.items.compactMap { model.garment($0.garmentID) }.map(GarmentSummary.init)
+        var names = Set(model.library.outfits.map(\.name))
+        return AutoAssembler.uniqueName(OutfitNamer.name(for: pieces), in: &names)
     }
 
     private func shuffle() {
         shuffleSeed &+= 0x9E37_79B9
-        let locked = Set(model.studio.items.compactMap { item -> UUID? in
-            // Keep the piece the user selected, shuffle everything else.
-            item.garmentID == selection ? item.garmentID : nil
-        })
-        let result = model.generateOutfits(count: 1, locked: locked, includeOuterwear: true, includeAccessories: false,
+        let result = model.generateOutfits(count: 1, locked: [], includeOuterwear: true, includeAccessories: true,
                                            seed: shuffleSeed ^ UInt64(Date().timeIntervalSince1970))
         if let suggestion = result.suggestions.first {
             model.applyToStudio(garmentIDs: suggestion.garmentIDs)
         } else if !result.missing.isEmpty {
             model.alert = AppAlert(title: "Add more clothes",
-                                   message: "To shuffle outfits, add at least one \(result.missing.map { $0.displayName.lowercased() }.joined(separator: " and ")).")
+                                   message: "To mix outfits, add at least one \(result.missing.map { $0.displayName.lowercased() }.joined(separator: " and ")).")
         }
     }
 }
@@ -318,8 +202,4 @@ extension Outfit {
         let categories = Set(items.compactMap { library.garment($0.garmentID)?.category })
         return categories.contains(.top) && (categories.contains(.bottom) || categories.contains(.dress))
     }
-}
-
-extension UserProfile {
-    var hasFace: Bool { face != nil }
 }

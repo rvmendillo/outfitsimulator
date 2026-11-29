@@ -15,7 +15,7 @@ struct OnboardingView: View {
             case 1: howItWorks
             case 2: proportions
             default:
-                FaceSetupView(showsSkip: true) {
+                UploadView(isOnboarding: true) {
                     model.completeOnboarding()
                 }
             }
@@ -47,12 +47,12 @@ struct OnboardingView: View {
     private var howItWorks: some View {
         VStack(alignment: .leading, spacing: 26) {
             Text("How it works").font(Brand.display(34)).foregroundStyle(Brand.ink).padding(.top, 40)
-            feature("camera.viewfinder", "Snap your clothes",
-                    "Photograph an outfit you're wearing or pieces laid flat. Every piece is cut out automatically.")
-            feature("square.stack.3d.up", "Mix & match",
-                    "Combine tops, bottoms, shoes and accessories into as many outfits as you like — or let us suggest some.")
+            feature("camera.viewfinder", "Upload once",
+                    "Add photos of outfits you're wearing or pieces laid flat, plus a selfie.")
+            feature("wand.and.stars", "We do the rest",
+                    "Every piece is cut out, fitted to your proportions and assembled into complete outfits — automatically.")
             feature("person.crop.square", "See it on you",
-                    "Add a selfie. Your face is scaled to your height so clothes sit where they would in real life.")
+                    "Your face is scaled to your height, so every outfit is shown in true proportion.
             Spacer()
             Button("Continue") { step = 2 }
                 .buttonStyle(.brandPrimary)

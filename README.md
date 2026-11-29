@@ -11,19 +11,22 @@ scaled to your real proportions**. Everything runs on-device.
 
 ## Features
 
-- **Separate pieces from photos.** Photograph an outfit you're wearing (full body) or clothes laid
-  flat. A Core ML clothing parser labels every pixel (top, trousers, skirt, dress, shoes, hat,
-  sunglasses, bag, scarf, belt); edges are refined with Apple Vision's person matte. Flat-lays use
-  Vision subject lifting (with a background-keying fallback). Each piece is cut out automatically.
-- **Review and clean up.** Untick pieces you don't want, rename or re-categorise them, erase/restore
-  edges with a brush, and adjust each piece's *fit guides* with a live try-on preview.
-- **Reassemble into outfits.** The Studio canvas dresses the avatar: tap pieces to wear them, drag /
-  pinch / rotate to adjust, reorder layers, tuck tops in, shuffle, save, share.
-- **Mix my closet.** The generator builds varied outfits (top + bottom or dress, shoes, optional
-  layers and accessories), ranked by colour harmony, optionally "built around" locked pieces.
-- **Your face, in proportion.** Add a selfie: the head and hair are cut out, the eye line is levelled,
-  and the head is scaled so it is exactly one anthropometric head height for *your* stature.
-  Alignment guides and fine-tuning sliders let you verify and adjust it.
+- **One upload, finished outfits.** Add photos of outfits you're wearing (full body) or clothes laid
+  flat, plus a selfie, and tap *Create my outfits*. Everything after that is automatic:
+  - every piece is separated by an on-device Core ML clothing parser (top, trousers, skirt, dress,
+    shoes, hat, sunglasses, bag, scarf, belt), with edges refined by Apple Vision; flat-lays use
+    Vision subject lifting (with a background-keying fallback);
+  - pieces go straight into the closet, named by colour and category;
+  - each photo of a person is re-dressed on your avatar *as photographed*, and the closet is mixed
+    into new complete outfits (top + bottom or dress, shoes, layers, accessories) that use the new
+    pieces, ranked by colour harmony;
+  - the new outfits open immediately, on your face, in true proportion.
+- **No manual placement.** Pieces are positioned and sized from your proportions; there is nothing to
+  drag, pinch or resize.
+- **Mix** swaps pieces by tapping them (placement stays automatic); **Mix my closet** generates more
+  combinations, optionally built around chosen pieces.
+- **Your face, in proportion.** The head and hair are cut out, the eye line is levelled, and the head
+  is scaled to exactly one anthropometric head height for *your* stature.
 
 ## How proportions stay aligned
 
@@ -87,9 +90,9 @@ pixel agreement — it measures 99.97%).
 
 | Suite | Where | What |
 | --- | --- | --- |
-| `OutfitCoreTests` | Linux + macOS (`swift test --package-path Packages/OutfitKit`) | geometry, anthropometry, garment & face fitting, masks/brushes, anchor estimation, colour, generator, scene, persistence |
+| `OutfitCoreTests` | Linux + macOS (`swift test --package-path Packages/OutfitKit`) | geometry, anthropometry, garment & face fitting, masks/brushes, anchor estimation, colour, generator, automatic outfit assembly, scene, persistence |
 | `OutfitKitTests` | macOS and iOS Simulator | ImageIO/orientation, rendering, background keying, the clothing parser on real photos, garment extraction (worn + flat-lay), face landmarks and their validation, head cut-out alignment, realistic accessory sizes, full composites |
-| `OutfitSimulatorUITests` | iOS Simulator | full journey: onboarding → face → import → review/editor → closet → Studio → save → outfits → generator → profile, with screenshots |
+| `OutfitSimulatorUITests` | iOS Simulator | full journey: onboarding → one upload (clothes + selfie) → outfits assembled and shown automatically → closet → mix → generator → profile, with screenshots |
 
 CI (`.github/workflows/ci.yml`) runs all of them, uploads UI screenshots and preview renders, and
 packages the IPA (checking that the model is bundled and test photos are not).

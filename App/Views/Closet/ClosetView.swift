@@ -15,7 +15,7 @@ struct ClosetView: View {
                 if model.garments.isEmpty {
                     EmptyStateView(
                         title: "Your closet is empty",
-                        message: "Add a photo of an outfit you're wearing, or clothes laid flat. We'll separate every piece for you.",
+                        message: "Add photos of outfits you're wearing or clothes laid flat. We separate every piece and dress you automatically.",
                         actionTitle: "Add clothes",
                         actionIdentifier: "closet.emptyAdd"
                     ) { showImport = true }
@@ -40,7 +40,7 @@ struct ClosetView: View {
                 GarmentDetailView(garmentID: id)
             }
             .sheet(isPresented: $showImport) {
-                ImportFlowView()
+                UploadView()
             }
         }
     }

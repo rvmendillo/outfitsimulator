@@ -4,7 +4,31 @@ import SwiftUI
 import UIKit
 
 enum AppTab: Hashable {
-    case closet, studio, outfits, me
+    case outfits, closet, studio, me
+}
+
+/// What an upload produced.
+struct ImportReport: Equatable, Identifiable {
+    var id = UUID()
+    var newGarmentCount = 0
+    var newOutfitIDs: [UUID] = []
+    var faceUpdated = false
+    var notes: [String] = []
+}
+
+/// Progress of an upload, for the processing screen.
+enum ImportPhase: Equatable {
+    case face
+    case photo(Int, of: Int)
+    case assembling
+
+    var message: String {
+        switch self {
+        case .face: return "Fitting your face to your height…"
+        case let .photo(i, total): return total > 1 ? "Separating pieces… photo \(i) of \(total)" : "Separating pieces…"
+        case .assembling: return "Dressing you in new outfits…"
+        }
+    }
 }
 
 struct AppAlert: Identifiable {
@@ -31,8 +55,10 @@ final class AppModel: ObservableObject {
     @Published var studio: Outfit
     /// True when `studio` differs from what is saved.
     @Published private(set) var studioHasChanges = false
-    @Published var selectedTab: AppTab = .closet
+    @Published var selectedTab: AppTab = .outfits
     @Published var alert: AppAlert?
+    /// Result of the latest upload (shown as a banner on the Outfits tab).
+    @Published var lastImport: ImportReport?
 
     let store: WardrobeStore
     let engine = ProcessingEngine()
@@ -108,43 +134,112 @@ final class AppModel: ObservableObject {
 
     // MARK: Garments
 
-    /// Saves reviewed pieces to the closet. Returns the new garments.
-    @discardableResult
-    func addPieces(_ pieces: [ReviewPiece]) async -> [Garment] {
-        var added: [Garment] = []
-        for piece in pieces where piece.include {
+    /// Saves one separated piece to the closet.
+    func savePiece(_ piece: ExtractedPiece) async throws -> Garment {
+        let encoded = try await engine.encodePiece(source: piece.source, mask: piece.mask)
+        let id = UUID()
+        let image = WardrobeStore.fileName(prefix: "garment", id: id, suffix: "cutout", ext: "png")
+        let source = WardrobeStore.fileName(prefix: "garment", id: id, suffix: "source", ext: "jpg")
+        let mask = WardrobeStore.fileName(prefix: "garment", id: id, suffix: "mask", ext: "png")
+        let thumb = WardrobeStore.fileName(prefix: "garment", id: id, suffix: "thumb", ext: "png")
+        try store.writeBlob(encoded.cutoutPNG, named: image)
+        try store.writeBlob(encoded.sourceJPEG, named: source)
+        try store.writeBlob(encoded.maskPNG, named: mask)
+        try store.writeBlob(encoded.thumbnailPNG, named: thumb)
+        let garment = Garment(id: id, name: piece.name, category: piece.category,
+                              imageFile: image, sourceFile: source, maskFile: mask, thumbnailFile: thumb,
+                              imageSize: encoded.size, anchors: piece.anchors.normalized,
+                              dominantColor: piece.dominantColor, palette: piece.palette)
+        try store.upsertGarment(garment)
+        return garment
+    }
+
+    /// The whole automatic flow: fit the face (if given), separate every piece
+    /// in the clothes photos, save them, and assemble outfits — each photo of
+    /// a person as photographed, plus new mixes from the closet.
+    func importBatch(clothes: [Data], face: Data?, progress: @escaping (ImportPhase) -> Void) async -> ImportReport {
+        var report = ImportReport()
+        if let face {
+            progress(.face)
             do {
-                let encoded = try await engine.encodePiece(source: piece.source, mask: piece.mask)
-                let id = UUID()
-                let image = WardrobeStore.fileName(prefix: "garment", id: id, suffix: "cutout", ext: "png")
-                let source = WardrobeStore.fileName(prefix: "garment", id: id, suffix: "source", ext: "jpg")
-                let mask = WardrobeStore.fileName(prefix: "garment", id: id, suffix: "mask", ext: "png")
-                let thumb = WardrobeStore.fileName(prefix: "garment", id: id, suffix: "thumb", ext: "png")
-                try store.writeBlob(encoded.cutoutPNG, named: image)
-                try store.writeBlob(encoded.sourceJPEG, named: source)
-                try store.writeBlob(encoded.maskPNG, named: mask)
-                try store.writeBlob(encoded.thumbnailPNG, named: thumb)
-                let name = piece.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                let garment = Garment(id: id, name: name.isEmpty ? piece.category.displayName : name, category: piece.category,
-                                      imageFile: image, sourceFile: source, maskFile: mask, thumbnailFile: thumb,
-                                      imageSize: encoded.size, anchors: piece.anchors.normalized,
-                                      dominantColor: piece.dominantColor, palette: piece.palette)
-                try store.upsertGarment(garment)
-                added.append(garment)
+                let head = try await engine.extractHead(from: face)
+                await setFace(head)
+                report.faceUpdated = library.profile.face != nil
+                report.notes.append(contentsOf: head.warnings.map(\.message))
             } catch {
-                alert = AppAlert(title: "Couldn't save a piece", message: error.localizedDescription)
+                report.notes.append("Face photo: \(error.localizedDescription)")
+            }
+        }
+
+        var newIDs = Set<UUID>()
+        var photoGroups: [[UUID]] = []
+        for (index, data) in clothes.enumerated() {
+            progress(.photo(index + 1, of: clothes.count))
+            do {
+                let result = try await engine.extractGarments(from: data)
+                var saved: [UUID] = []
+                for piece in result.pieces {
+                    do {
+                        saved.append(try await savePiece(piece).id)
+                    } catch {
+                        report.notes.append("A piece from photo \(index + 1) couldn't be saved: \(error.localizedDescription)")
+                    }
+                }
+                newIDs.formUnion(saved)
+                if result.kind == .wornOutfit && !saved.isEmpty { photoGroups.append(saved) }
+                if result.pieces.isEmpty {
+                    report.notes.append("Photo \(index + 1): no clothing found. Try a full-body photo or clothes on a plain background.")
+                }
+            } catch {
+                report.notes.append("Photo \(index + 1): \(error.localizedDescription)")
             }
         }
         library = store.library
-        return added
+        report.newGarmentCount = newIDs.count
+
+        progress(.assembling)
+        let seed: UInt64 = launch.isUITesting ? 7 : UInt64(Date().timeIntervalSince1970)
+        let looks = AutoAssembler.assemble(
+            closet: library.garments.map(GarmentSummary.init),
+            newGarmentIDs: newIDs,
+            photoGroups: photoGroups,
+            existingSignatures: Set(library.outfits.map(\.signature)),
+            existingNames: Set(library.outfits.map(\.name)),
+            seed: seed
+        )
+        let now = Date()
+        for (index, look) in looks.enumerated() {
+            var outfit = Outfit(name: look.name)
+            for id in look.garmentIDs {
+                if let g = library.garment(id) { outfit.add(g) { [library] in library.garment($0)?.category } }
+            }
+            // Newest first in the grid, keeping the assembled order.
+            outfit.createdAt = now.addingTimeInterval(-Double(index) * 0.001)
+            outfit.updatedAt = outfit.createdAt
+            do {
+                try store.upsertOutfit(outfit)
+                report.newOutfitIDs.append(outfit.id)
+            } catch {
+                report.notes.append("An outfit couldn't be saved: \(error.localizedDescription)")
+            }
+        }
+        library = store.library
+        if report.newOutfitIDs.isEmpty && !library.garments.isEmpty {
+            report.notes.append("Add a top and a bottom, or a dress, to get complete outfits.")
+        }
+        lastImport = report
+        selectedTab = .outfits
+        return report
     }
 
     func updateGarment(_ garment: Garment) {
         perform("Couldn't save changes") { try store.upsertGarment(garment) }
     }
 
-    /// Replaces a garment's mask (cut-out editor) and regenerates its images.
-    func updateGarmentMask(_ id: UUID, source: RGBABitmap, mask: AlphaMask, anchors: GarmentAnchors) async {
+    /// Replaces a garment's mask (edge clean-up) and regenerates its images.
+    /// Fit points are re-measured automatically unless they came from the
+    /// photographed person's pose (edge clean-up does not move shoulders).
+    func updateGarmentMask(_ id: UUID, source: RGBABitmap, mask: AlphaMask) async {
         guard var garment = library.garment(id) else { return }
         do {
             let encoded = try await engine.encodePiece(source: source, mask: mask)
@@ -153,7 +248,12 @@ final class AppModel: ObservableObject {
             if let thumb = garment.thumbnailFile { try store.writeBlob(encoded.thumbnailPNG, named: thumb) }
             garment.files.forEach(images.invalidate)
             garment.imageSize = encoded.size
-            garment.anchors = anchors.normalized
+            if garment.anchors.source != .pose {
+                var anchors = AnchorEstimator.estimate(category: garment.category, mask: mask)
+                anchors.sourceHeadHeight = garment.anchors.sourceHeadHeight
+                anchors.sourceShoulderWidth = garment.anchors.sourceShoulderWidth
+                garment.anchors = anchors
+            }
             try store.upsertGarment(garment)
         } catch {
             alert = AppAlert(title: "Couldn't save the cut-out", message: error.localizedDescription)
@@ -197,29 +297,6 @@ final class AppModel: ObservableObject {
         } else {
             studio.add(garment) { [library] in library.garment($0)?.category }
         }
-        studioHasChanges = true
-    }
-
-    func adjustment(for garmentID: UUID) -> ItemAdjustment {
-        studio.items.first { $0.garmentID == garmentID }?.adjustment ?? .identity
-    }
-
-    func setAdjustment(_ adjustment: ItemAdjustment, for garmentID: UUID) {
-        guard let i = studio.items.firstIndex(where: { $0.garmentID == garmentID }) else { return }
-        studio.items[i].adjustment = adjustment.sanitized
-        studioHasChanges = true
-    }
-
-    func moveLayer(_ garmentID: UUID, direction: Int) {
-        let scene = studioScene()
-        guard let z = SceneBuilder.reorderedZ(for: garmentID, direction: direction, in: scene),
-              let i = studio.items.firstIndex(where: { $0.garmentID == garmentID }) else { return }
-        studio.items[i].zOverride = z
-        studioHasChanges = true
-    }
-
-    func removeFromStudio(_ garmentID: UUID) {
-        studio.remove(garmentID)
         studioHasChanges = true
     }
 
@@ -312,14 +389,14 @@ final class AppModel: ObservableObject {
         perform("Couldn't save your profile") { try store.updateProfile(profile) }
     }
 
-    func setFace(_ head: HeadCutout, adjustment: ItemAdjustment) async {
+    func setFace(_ head: HeadCutout) async {
         do {
             let png = try await engine.encodeHead(head)
             let file = WardrobeStore.fileName(prefix: "face", id: UUID(), suffix: "head", ext: "png")
             try store.writeBlob(png, named: file)
             var profile = library.profile
             profile.face = FaceAsset(imageFile: file, imageSize: head.size, eyeLeft: head.eyeLeft, eyeRight: head.eyeRight,
-                                     chin: head.chin, skinTone: head.skinTone, adjustment: adjustment,
+                                     chin: head.chin, skinTone: head.skinTone,
                                      yawDegrees: head.yawDegrees, rollDegrees: head.rollDegrees, pitchDegrees: head.pitchDegrees)
             if let old = library.profile.face?.imageFile { images.invalidate(old) }
             try store.updateProfile(profile)
@@ -327,14 +404,6 @@ final class AppModel: ObservableObject {
             alert = AppAlert(title: "Couldn't save your face photo", message: error.localizedDescription)
         }
         library = store.library
-    }
-
-    func updateFaceAdjustment(_ adjustment: ItemAdjustment) {
-        guard var face = library.profile.face else { return }
-        face.adjustment = adjustment.sanitized
-        var profile = library.profile
-        profile.face = face
-        perform("Couldn't save your profile") { try store.updateProfile(profile) }
     }
 
     func removeFace() {

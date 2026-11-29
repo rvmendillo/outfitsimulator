@@ -1,8 +1,8 @@
 import XCTest
 
-/// End-to-end journey on the simulator with screenshots of every screen:
-/// onboarding → face → import (worn outfit + flat-lay) → closet → studio →
-/// save → outfits → generator → profile.
+/// End-to-end journey on the simulator, with screenshots: onboarding →
+/// one upload (clothes + selfie) → outfits assembled automatically → closet →
+/// mix → generator → profile. No piece is ever placed or resized by hand.
 final class OutfitSimulatorUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -35,8 +35,8 @@ final class OutfitSimulatorUITests: XCTestCase {
         app.descendants(matching: .any)[identifier].firstMatch
     }
 
-    func testFullJourney() throws {
-        // Onboarding
+    func testUploadAssemblesOutfitsAutomatically() throws {
+        // Onboarding.
         let start = app.buttons["onboarding.start"]
         XCTAssertTrue(start.waitForExistence(timeout: 30))
         shot("01-welcome")
@@ -45,51 +45,47 @@ final class OutfitSimulatorUITests: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         shot("02-how-it-works")
         next.tap()
-
-        // Proportions: pick a height and check the heads-tall readout updates.
-        let headsTall = element("body.headsTall")
-        XCTAssertTrue(headsTall.waitForExistence(timeout: 10))
+        XCTAssertTrue(element("body.headsTall").waitForExistence(timeout: 10))
         let slider = app.sliders["body.heightSlider"]
         if slider.exists { slider.adjust(toNormalizedSliderPosition: 0.55) }
         shot("03-proportions")
         tapScrolling(app.buttons["onboarding.saveBody"])
 
-        // Face: use the bundled sample selfie.
-        tapScrolling(app.buttons["source.sample"])
-        let useFace = app.buttons["face.save"]
-        XCTAssertTrue(useFace.waitForExistence(timeout: 120), "face processing finished")
-        XCTAssertTrue(element("face.preview").exists)
-        shot("04-face-alignment")
-        tapScrolling(useFace)
+        // One upload: clothes photos + selfie.
+        let samples = app.buttons["upload.samples"]
+        XCTAssertTrue(samples.waitForExistence(timeout: 10))
+        shot("04-upload")
+        tapScrolling(samples)
+        let create = app.buttons["upload.create"]
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        XCTAssertTrue(create.isEnabled)
+        shot("05-upload-filled")
+        tapScrolling(create)
 
-        // Closet (empty) → import the sample outfit + flat-lay.
-        let emptyAdd = app.buttons["closet.emptyAdd"]
-        XCTAssertTrue(emptyAdd.waitForExistence(timeout: 30))
-        shot("05-closet-empty")
-        emptyAdd.tap()
-        tapScrolling(app.buttons["source.sample"])
-        let save = app.buttons["import.save"]
-        XCTAssertTrue(save.waitForExistence(timeout: 240), "pieces separated")
-        XCTAssertGreaterThanOrEqual(app.buttons.matching(identifier: "review.edit").count, 4)
-        shot("06-review")
+        // The assembled outfits open by themselves.
+        let look = element("viewer.outfit")
+        XCTAssertTrue(look.waitForExistence(timeout: 300), "outfits assembled and shown")
+        shot("06-look-1")
+        app.swipeLeft()
+        shot("07-look-2")
+        app.buttons["viewer.done"].tap()
 
-        // Open the cut-out editor on the first piece, then close it.
-        app.buttons.matching(identifier: "review.edit").firstMatch.tap()
-        XCTAssertTrue(element("cutout.canvas").waitForExistence(timeout: 10))
-        shot("07-cutout-editor")
-        app.buttons["editor.done"].tap()
+        // Outfits grid: the photographed outfit plus mixes, all new.
+        let cards = app.descendants(matching: .any).matching(identifier: "outfits.card")
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(cards.count, 3, "photographed look + mixes")
+        XCTAssertTrue(element("outfits.importBanner").exists)
+        shot("08-outfits")
 
-        XCTAssertTrue(save.waitForExistence(timeout: 10))
-        save.tap()
+        // Closet holds every separated piece.
+        app.tabBars.buttons["Closet"].tap()
+        let garments = app.buttons.matching(identifier: "closet.garment")
+        XCTAssertTrue(garments.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(garments.count, 5)
+        shot("09-closet")
 
-        // Closet with pieces.
-        let firstGarment = app.buttons.matching(identifier: "closet.garment").firstMatch
-        XCTAssertTrue(firstGarment.waitForExistence(timeout: 120))
-        XCTAssertGreaterThanOrEqual(app.buttons.matching(identifier: "closet.garment").count, 4)
-        shot("08-closet")
-
-        // Studio: wear a top, a bottom and shoes.
-        app.tabBars.buttons["Studio"].tap()
+        // Mix: tapping pieces dresses the avatar; placement is automatic.
+        app.tabBars.buttons["Mix"].tap()
         for category in ["top", "bottom", "shoes"] {
             let chip = app.buttons["tray.category.\(category)"]
             if chip.waitForExistence(timeout: 5) {
@@ -97,38 +93,23 @@ final class OutfitSimulatorUITests: XCTestCase {
                 app.buttons.matching(identifier: "tray.garment").firstMatch.tap()
             }
         }
-        shot("09-studio")
-
-        // Select the outfit's top by tapping the chest, check the selection bar.
-        let canvas = element("studio.canvas")
-        XCTAssertTrue(canvas.exists)
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
-        if element("studio.selectionBar").waitForExistence(timeout: 3) {
-            shot("10-studio-selected")
-        }
-
-        // Save the outfit.
+        XCTAssertTrue(element("studio.canvas").exists)
+        shot("10-mix")
         app.buttons["studio.save"].tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         alert.buttons["Save"].firstMatch.tap()
 
-        // Outfits grid.
-        app.tabBars.buttons["Outfits"].tap()
-        XCTAssertTrue(element("outfits.card").waitForExistence(timeout: 10))
-        shot("11-outfits")
-
         // Generator.
+        app.tabBars.buttons["Outfits"].tap()
         app.buttons["outfits.generate"].tap()
         XCTAssertTrue(app.buttons["generator.shuffle"].waitForExistence(timeout: 10))
-        shot("12-generator")
-        let saveSuggestion = app.buttons["generator.save.0"]
-        if saveSuggestion.waitForExistence(timeout: 5) { saveSuggestion.tap() }
+        shot("11-generator")
         app.buttons["Done"].tap()
 
         // Profile.
         app.tabBars.buttons["Me"].tap()
         XCTAssertTrue(app.buttons["profile.face"].waitForExistence(timeout: 10))
-        shot("13-profile")
+        shot("12-profile")
     }
 }

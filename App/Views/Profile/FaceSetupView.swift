@@ -15,7 +15,6 @@ struct FaceSetupView: View {
     }
 
     @State private var stage: Stage = .choose
-    @State private var adjustment = ItemAdjustment.identity
     @State private var isSaving = false
 
     var body: some View {
@@ -32,10 +31,9 @@ struct FaceSetupView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("face.processing")
             case let .review(head, image):
-                FaceAlignmentView(head: head, headImage: image, adjustment: $adjustment, isSaving: isSaving) {
+                FaceAlignmentView(head: head, headImage: image, isSaving: isSaving) {
                     save(head)
                 } onRetake: {
-                    adjustment = .identity
                     stage = .choose
                 }
             case let .failed(message):
@@ -102,7 +100,6 @@ struct FaceSetupView: View {
                 let head = try await model.engine.extractHead(from: data)
                 guard let cg = head.image.makeCGImage() else { throw ImageError.encodingFailed }
                 await MainActor.run {
-                    adjustment = .identity
                     stage = .review(head, UIImage(cgImage: cg))
                 }
             } catch {
@@ -114,7 +111,7 @@ struct FaceSetupView: View {
     private func save(_ head: HeadCutout) {
         isSaving = true
         Task {
-            await model.setFace(head, adjustment: adjustment)
+            await model.setFace(head)
             await MainActor.run {
                 isSaving = false
                 onFinished()
@@ -123,12 +120,11 @@ struct FaceSetupView: View {
     }
 }
 
-/// Shows the cut-out head on the avatar with proportion guides and fine-tuning.
+/// Shows the automatically fitted head on the avatar with proportion guides.
 struct FaceAlignmentView: View {
     @EnvironmentObject private var model: AppModel
     let head: HeadCutout
     let headImage: UIImage
-    @Binding var adjustment: ItemAdjustment
     var isSaving: Bool
     var onSave: () -> Void
     var onRetake: () -> Void
@@ -137,13 +133,13 @@ struct FaceAlignmentView: View {
 
     private var face: FaceAsset {
         FaceAsset(imageFile: "preview", imageSize: head.size, eyeLeft: head.eyeLeft, eyeRight: head.eyeRight, chin: head.chin,
-                  skinTone: head.skinTone, adjustment: adjustment)
+                  skinTone: head.skinTone, yawDegrees: head.yawDegrees, rollDegrees: head.rollDegrees, pitchDegrees: head.pitchDegrees)
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                SectionHeader(title: "Check the fit", subtitle: "Your head is scaled to \(HeightFormatter.string(fromCentimetres: model.profile.body.heightCM, units: model.profile.units)) — the dashed lines show where eyes and chin belong.")
+                SectionHeader(title: "Your fit", subtitle: "Placed automatically for \(HeightFormatter.string(fromCentimetres: model.profile.body.heightCM, units: model.profile.units)) — the dashed lines show where eyes and chin belong.")
                 preview
                 Picker("View", selection: $showFullBody) {
                     Text("Head & shoulders").tag(false)
@@ -159,8 +155,6 @@ struct FaceAlignmentView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 14).fill(Brand.blush))
                 }
-
-                fineTune
 
                 Button {
                     onSave()
@@ -192,28 +186,4 @@ struct FaceAlignmentView: View {
             .accessibilityIdentifier("face.preview")
     }
 
-    private var fineTune: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Fine-tune").font(.headline)
-                Spacer()
-                Button("Reset") { adjustment = .identity }
-                    .font(.subheadline.weight(.semibold))
-                    .disabled(adjustment.isIdentity)
-            }
-            slider("Size", value: Binding(get: { adjustment.scale }, set: { adjustment.scale = $0 }), range: 0.85...1.15)
-            slider("Up / down", value: Binding(get: { Double(adjustment.offset.y) }, set: { adjustment.offset.y = $0 }), range: -0.03...0.03)
-            slider("Left / right", value: Binding(get: { Double(adjustment.offset.x) }, set: { adjustment.offset.x = $0 }), range: -0.03...0.03)
-            slider("Tilt", value: Binding(get: { adjustment.rotation }, set: { adjustment.rotation = $0 }), range: -0.18...0.18)
-        }
-        .padding(16)
-        .brandCard()
-    }
-
-    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        HStack {
-            Text(title).font(.subheadline).frame(width: 96, alignment: .leading)
-            Slider(value: value, in: range).tint(Brand.coral)
-        }
-    }
 }

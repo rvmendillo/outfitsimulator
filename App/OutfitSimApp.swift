@@ -36,15 +36,15 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $model.selectedTab) {
+            OutfitsView()
+                .tabItem { Label("Outfits", systemImage: "square.grid.2x2") }
+                .tag(AppTab.outfits)
             ClosetView()
                 .tabItem { Label("Closet", systemImage: "hanger") }
                 .tag(AppTab.closet)
             StudioView()
-                .tabItem { Label("Studio", systemImage: "figure.stand") }
+                .tabItem { Label("Mix", systemImage: "figure.stand") }
                 .tag(AppTab.studio)
-            OutfitsView()
-                .tabItem { Label("Outfits", systemImage: "square.grid.2x2") }
-                .tag(AppTab.outfits)
             ProfileView()
                 .tabItem { Label("Me", systemImage: "person.crop.circle") }
                 .tag(AppTab.me)

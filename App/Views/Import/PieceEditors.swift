@@ -116,261 +116,46 @@ struct CutoutEditor: View {
     }
 }
 
-// MARK: - Fit guides
-
-/// Drag the fit guides (width line, hem) and see the effect on the avatar live.
-struct FitGuideEditor: View {
-    @EnvironmentObject private var model: AppModel
-    let cutout: UIImage
-    let imageSize: CGSize
-    let category: GarmentCategory
-    @Binding var anchors: GarmentAnchors
-
-    private let previewID = UUID()
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Text(anchors.level.guideHint)
-                .font(.subheadline)
-                .foregroundStyle(Brand.secondaryInk)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if category == .bottom {
-                Picker("Align", selection: Binding(get: { anchors.level }, set: { anchors.level = $0; anchors.source = .user })) {
-                    Text("Waistband").tag(AnchorLevel.waist)
-                    Text("Hips").tag(AnchorLevel.hips)
-                }
-                .pickerStyle(.segmented)
-                Toggle("Full length (ends at the ankles)", isOn: Binding(get: { anchors.fitsLength }, set: { anchors.fitsLength = $0; anchors.source = .user }))
-                    .font(.subheadline)
-                    .tint(Brand.coral)
-                    .accessibilityIdentifier("fit.fullLength")
-            }
-
-            HStack(spacing: 12) {
-                guideCanvas
-                previewCanvas
-            }
-            .frame(maxHeight: .infinity)
-
-            Button {
-                if let cg = cutout.cgImage, let mask = RGBABitmap(cgImage: cg)?.alphaMask {
-                    anchors = AnchorEstimator.estimate(category: category, mask: mask)
-                }
-            } label: { Label("Auto-detect again", systemImage: "wand.and.stars") }
-                .buttonStyle(.brandSecondary)
-                .disabled(cutout.cgImage == nil)
-        }
-    }
-
-    private var guideCanvas: some View {
-        GeometryReader { geo in
-            let fit = aspectFitSize(imageSize, in: geo.size)
-            ZStack(alignment: .topLeading) {
-                Checkerboard(squareSize: 8)
-                Image(uiImage: cutout).resizable()
-                // Width line
-                Path { p in
-                    p.move(to: point(anchors.left, fit))
-                    p.addLine(to: point(anchors.right, fit))
-                }
-                .stroke(Brand.coral, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                if category == .bottom && anchors.fitsLength {
-                    Path { p in
-                        p.move(to: CGPoint(x: 0, y: CGFloat(anchors.hemY) * fit.height))
-                        p.addLine(to: CGPoint(x: fit.width, y: CGFloat(anchors.hemY) * fit.height))
-                    }
-                    .stroke(Brand.lilac, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    handle(color: Brand.lilac)
-                        .gesture(DragGesture(coordinateSpace: .named("fitImage")).onChanged { v in
-                            anchors.hemY = clamp(Double(v.location.y / max(fit.height, 1)), 0, 1)
-                            anchors.source = .user
-                        })
-                        .accessibilityIdentifier("fit.hemHandle")
-                        .position(x: fit.width / 2, y: CGFloat(anchors.hemY) * fit.height)
-                }
-                handle(color: Brand.coral)
-                    .gesture(DragGesture(coordinateSpace: .named("fitImage")).onChanged { v in
-                        anchors.left = normalized(v.location, fit)
-                        anchors.source = .user
-                    })
-                    .accessibilityIdentifier("fit.leftHandle")
-                    .position(point(anchors.left, fit))
-                handle(color: Brand.coral)
-                    .gesture(DragGesture(coordinateSpace: .named("fitImage")).onChanged { v in
-                        anchors.right = normalized(v.location, fit)
-                        anchors.source = .user
-                    })
-                    .accessibilityIdentifier("fit.rightHandle")
-                    .position(point(anchors.right, fit))
-            }
-            .frame(width: fit.width, height: fit.height)
-            .coordinateSpace(name: "fitImage")
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-    }
-
-    private var previewCanvas: some View {
-        let garment = Garment(id: previewID, name: "Preview", category: category, imageFile: "preview", imageSize: imageSize,
-                              anchors: anchors, dominantColor: .white)
-        let outfit = Outfit(name: "", items: [OutfitItem(garmentID: previewID)])
-        let profile = model.profile
-        let scene = SceneBuilder.build(avatar: AvatarModel(profile: profile.body), outfit: outfit, garments: [previewID: garment],
-                                       face: profile.face, skinTone: profile.effectiveSkinTone)
-        var images: [SceneLayer.Content: UIImage] = [.garment(previewID): cutout]
-        if let face = profile.face, let faceImage = model.uiImage(face.imageFile) { images[.face] = faceImage }
-        return OutfitCanvas(scene: scene, images: images, style: model.avatarStyle,
-                            bodyRect: CanvasMapping.standardBodyRect(for: scene.avatar),
-                            guides: [ProportionGuide(y: targetY(scene.avatar), label: "", color: Brand.coral)])
-            .brandCard()
-            .accessibilityIdentifier("fit.preview")
-    }
-
-    private func targetY(_ avatar: AvatarModel) -> Double {
-        Double(GarmentFitter.target(for: category, level: anchors.level, avatar: avatar).midpoint.y)
-    }
-
-    private func handle(color: Color) -> some View {
-        Circle()
-            .fill(color)
-            .frame(width: 24, height: 24)
-            .overlay(Circle().strokeBorder(.white, lineWidth: 3))
-            .shadow(radius: 2)
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
-    }
-
-    private func point(_ normalized: CGPoint, _ size: CGSize) -> CGPoint {
-        CGPoint(x: normalized.x * size.width, y: normalized.y * size.height)
-    }
-
-    private func normalized(_ location: CGPoint, _ size: CGSize) -> CGPoint {
-        CGPoint(x: clamp(Double(location.x / max(size.width, 1)), 0, 1), y: clamp(Double(location.y / max(size.height, 1)), 0, 1))
-    }
-}
-
 // MARK: - Sheets
 
-/// Editor for a piece that has not been saved yet.
-struct PieceEditorSheet: View {
-    @ObservedObject var piece: ReviewPiece
-    @Environment(\.dismiss) private var dismiss
-    @State private var tab = 0
-    @State private var mask: AlphaMask
-    @State private var anchors: GarmentAnchors
-
-    init(piece: ReviewPiece) {
-        _piece = ObservedObject(wrappedValue: piece)
-        _mask = State(initialValue: piece.mask)
-        _anchors = State(initialValue: piece.anchors)
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 14) {
-                Picker("Mode", selection: $tab) {
-                    Text("Clean up edges").tag(0)
-                    Text("Fit guides").tag(1)
-                }
-                .pickerStyle(.segmented)
-                if tab == 0 {
-                    CutoutEditor(sourceImage: piece.sourceImage, mask: $mask)
-                } else {
-                    FitGuideEditor(cutout: cutoutImage, imageSize: CGSize(width: mask.width, height: mask.height),
-                                   category: piece.category, anchors: $anchors)
-                }
-            }
-            .padding(16)
-            .background(Brand.canvas.ignoresSafeArea())
-            .navigationTitle(piece.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        piece.mask = mask
-                        piece.anchors = anchors
-                        dismiss()
-                    }
-                    .accessibilityIdentifier("editor.done")
-                }
-            }
-        }
-    }
-
-    private var cutoutImage: UIImage {
-        CutoutComposer.compose(source: piece.source, mask: mask).makeCGImage().map { UIImage(cgImage: $0) } ?? piece.sourceImage
-    }
-}
-
-/// Editor for a garment already in the closet.
+/// Optional edge clean-up for a garment in the closet. Placement on the
+/// avatar is always automatic; the fit points are re-measured on save.
 struct GarmentEditorSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let garment: Garment
-    var initialTab = 0
 
-    @State private var tab = 0
     @State private var source: RGBABitmap?
     @State private var sourceImage: UIImage?
     @State private var mask: AlphaMask?
-    @State private var anchors: GarmentAnchors
     @State private var isSaving = false
-
-    init(garment: Garment, initialTab: Int = 0) {
-        self.garment = garment
-        self.initialTab = initialTab
-        _anchors = State(initialValue: garment.anchors)
-        _tab = State(initialValue: initialTab)
-    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 14) {
-                Picker("Mode", selection: $tab) {
-                    Text("Clean up edges").tag(0)
-                    Text("Fit guides").tag(1)
-                }
-                .pickerStyle(.segmented)
-                if tab == 0 {
-                    if let sourceImage, mask != nil {
-                        CutoutEditor(sourceImage: sourceImage, mask: Binding(get: { mask! }, set: { mask = $0 }))
-                    } else {
-                        Text("The original photo for this piece isn't available, so its edges can't be edited.")
-                            .font(.subheadline).foregroundStyle(Brand.secondaryInk)
-                            .frame(maxHeight: .infinity)
-                    }
-                } else if let cutout = currentCutout {
-                    FitGuideEditor(cutout: cutout, imageSize: currentSize, category: garment.category, anchors: $anchors)
+            Group {
+                if let sourceImage, mask != nil {
+                    CutoutEditor(sourceImage: sourceImage, mask: Binding(get: { mask! }, set: { mask = $0 }))
+                } else {
+                    Text("The original photo for this piece isn't available, so its edges can't be edited.")
+                        .font(.subheadline)
+                        .foregroundStyle(Brand.secondaryInk)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .padding(16)
             .background(Brand.canvas.ignoresSafeArea())
-            .navigationTitle(garment.name)
+            .navigationTitle("Clean up edges")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(isSaving)
+                        .disabled(isSaving || mask == nil)
                         .accessibilityIdentifier("editor.save")
                 }
             }
             .onAppear(perform: load)
         }
-    }
-
-    private var currentSize: CGSize {
-        if let mask { return CGSize(width: mask.width, height: mask.height) }
-        return garment.imageSize
-    }
-
-    private var currentCutout: UIImage? {
-        if let source, let mask, source.width == mask.width, source.height == mask.height {
-            return CutoutComposer.compose(source: source, mask: mask).makeCGImage().map { UIImage(cgImage: $0) }
-        }
-        return model.uiImage(garment.imageFile)
     }
 
     private func load() {
@@ -386,14 +171,10 @@ struct GarmentEditorSheet: View {
     }
 
     private func save() {
+        guard let source, let mask else { return }
         isSaving = true
         Task {
-            if let source, let mask {
-                await model.updateGarmentMask(garment.id, source: source, mask: mask, anchors: anchors)
-            } else if var updated = model.garment(garment.id) {
-                updated.anchors = anchors.normalized
-                model.updateGarment(updated)
-            }
+            await model.updateGarmentMask(garment.id, source: source, mask: mask)
             isSaving = false
             dismiss()
         }

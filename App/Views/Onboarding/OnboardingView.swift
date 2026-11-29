@@ -52,7 +52,7 @@ struct OnboardingView: View {
             feature("wand.and.stars", "We do the rest",
                     "Every piece is cut out, fitted to your proportions and assembled into complete outfits — automatically.")
             feature("person.crop.square", "See it on you",
-                    "Your face is scaled to your height, so every outfit is shown in true proportion.
+                    "Your face is scaled to your height, so every outfit is shown in true proportion.")
             Spacer()
             Button("Continue") { step = 2 }
                 .buttonStyle(.brandPrimary)

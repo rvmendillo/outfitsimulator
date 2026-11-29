@@ -118,10 +118,11 @@ public enum AvatarShape {
         return result
     }
 
-    /// Body-space region kept when the legs are hidden (everything above the
-    /// upper thighs).
+    /// Body-space region kept when full-length trousers hide the legs:
+    /// everything above just below the waistband (the trousers cover the
+    /// rest, and nothing of the avatar can peek out beside them).
     public static func torsoClipRect(for avatar: AvatarModel) -> CGRect {
-        CGRect(x: -2, y: -2, width: 4, height: 2 + avatar.crotchY + 0.05)
+        CGRect(x: -2, y: -2, width: 4, height: 2 + avatar.trouserWaistY + 0.03)
     }
 
     /// Parts to draw for a scene (arms, head and torso width as the scene requires).

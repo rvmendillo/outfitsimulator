@@ -113,7 +113,8 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(AvatarShape.baseLayer(for: scene([top])).map(\.kind), [.baseBottom])
         XCTAssertTrue(AvatarShape.baseLayer(for: scene([top, shorts])).isEmpty)
         let clip = AvatarShape.torsoClipRect(for: avatar)
-        XCTAssertTrue(clip.contains(CGPoint(x: 0, y: avatar.hipY)))
+        XCTAssertTrue(clip.contains(CGPoint(x: 0, y: avatar.waistY)))
+        XCTAssertFalse(clip.contains(CGPoint(x: 0, y: avatar.hipY)), "hips hidden under trousers")
         XCTAssertFalse(clip.contains(CGPoint(x: 0, y: avatar.kneeY)))
     }
 

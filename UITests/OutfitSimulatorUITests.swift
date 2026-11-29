@@ -20,6 +20,15 @@ final class OutfitSimulatorUITests: XCTestCase {
         add(attachment)
     }
 
+    /// Waits until the element is on screen and tappable (screens slide in
+    /// with an animation), then taps it.
+    private func tapWhenReady(_ element: XCUIElement, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: timeout), "missing \(element)", file: file, line: line)
+        let hittable = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: element)
+        wait(for: [hittable], timeout: timeout)
+        element.tap()
+    }
+
     /// Scrolls until the element is hittable, then taps it.
     private func tapScrolling(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 15), "missing \(element)", file: file, line: line)
@@ -28,7 +37,7 @@ final class OutfitSimulatorUITests: XCTestCase {
             app.swipeUp()
             attempts += 1
         }
-        element.tap()
+        tapWhenReady(element, file: file, line: line)
     }
 
     private func element(_ identifier: String) -> XCUIElement {
@@ -40,9 +49,10 @@ final class OutfitSimulatorUITests: XCTestCase {
         let start = app.buttons["onboarding.start"]
         XCTAssertTrue(start.waitForExistence(timeout: 30))
         shot("01-welcome")
-        start.tap()
+        tapWhenReady(start)
         let next = app.buttons["onboarding.continue"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
+        wait(for: [expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: next)], timeout: 10)
         shot("02-how-it-works")
         next.tap()
         XCTAssertTrue(element("body.headsTall").waitForExistence(timeout: 10))
@@ -68,7 +78,7 @@ final class OutfitSimulatorUITests: XCTestCase {
         shot("06-look-1")
         app.swipeLeft()
         shot("07-look-2")
-        app.buttons["viewer.done"].tap()
+        tapWhenReady(app.buttons["viewer.done"])
 
         // Outfits grid: the photographed outfit plus mixes, all new.
         let cards = app.descendants(matching: .any).matching(identifier: "outfits.card")
@@ -102,7 +112,7 @@ final class OutfitSimulatorUITests: XCTestCase {
 
         // Generator.
         app.tabBars.buttons["Outfits"].tap()
-        app.buttons["outfits.generate"].tap()
+        tapWhenReady(app.buttons["outfits.generate"])
         XCTAssertTrue(app.buttons["generator.shuffle"].waitForExistence(timeout: 10))
         shot("11-generator")
         app.buttons["Done"].tap()

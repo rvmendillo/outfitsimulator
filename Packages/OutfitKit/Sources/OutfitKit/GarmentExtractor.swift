@@ -124,6 +124,11 @@ public final class GarmentExtractor: @unchecked Sendable {
         // Upsampling the 512x512 label map leaves stair-stepped edges; blur
         // by about one label pixel and re-sharpen for smooth outlines.
         let smoothing = max(1, Int((Double(max(w, h)) / Double(max(labelMap.width, 1))).rounded()))
+        // Exposed body parts: anything of these inside a garment is a stray
+        // shape (a hand, an ankle, the neck) or covers fabric that is repainted.
+        let body = labelMap.mask(for: [.face, .leftArm, .rightArm, .leftLeg, .rightLeg], width: w, height: h)
+            .blurred(radius: smoothing)
+            .contrastStretched(low: 90, high: 166)
         var pieces: [ExtractedPiece] = []
         for group in Self.groups {
             guard labelMap.fraction(of: group.labels) >= group.minArea else { continue }
@@ -137,11 +142,10 @@ public final class GarmentExtractor: @unchecked Sendable {
                     mask = refined
                 }
             }
-            mask = mask
-                .keepingLargestComponents(maxCount: group.maxComponents, minRelativeArea: 0.08)
-                .fillingHoles(maxHoleFraction: 0.02)
-            guard var piece = makePiece(bitmap: bitmap, mask: mask, category: group.category, baseName: group.name,
-                                        pose: pose, origin: .parsed) else { continue }
+            mask = mask.keepingLargestComponents(maxCount: group.maxComponents, minRelativeArea: 0.08)
+            let cleaned = Self.cleanUpWorn(mask: mask, body: body, category: group.category, maxComponents: group.maxComponents)
+            guard var piece = makePiece(bitmap: bitmap, mask: cleaned.mask, category: group.category, baseName: group.name,
+                                        pose: pose, origin: .parsed, repaint: cleaned.repaint) else { continue }
             piece.referenceHeadHeight = reference.head
             piece.referenceShoulderWidth = reference.shoulders
             piece.anchors.sourceHeadHeight = reference.head
@@ -149,6 +153,48 @@ public final class GarmentExtractor: @unchecked Sendable {
             pieces.append(piece)
         }
         return ExtractionResult(kind: .wornOutfit, pieces: pieces, pose: pose)
+    }
+
+    /// Removes stray shapes from a worn garment and finds the areas to
+    /// repaint so the piece looks like the whole garment:
+    /// * body parts inside it (hands, neck, ankles) are cut away, thin slivers
+    ///   are opened away and only the main pieces kept;
+    /// * on tops, coats and dresses, places where an arm or hand crossed the
+    ///   garment are closed and repainted with fabric; small holes are closed
+    ///   and repainted for every garment. (Gaps are never bridged on trousers
+    ///   or shoes, so legs and pairs stay separate.)
+    static func cleanUpWorn(mask: AlphaMask, body: AlphaMask, category: GarmentCategory, maxComponents: Int) -> (mask: AlphaMask, repaint: AlphaMask?) {
+        guard let box = mask.boundingBox() else { return (mask, nil) }
+        let size = max(box.width, box.height)
+        let bridge = (category == .top || category == .outerwear || category == .dress) ? max(2, size / 30) : 0
+        let margin = bridge + 4
+        let crop = box.expanded(by: margin, clampedToWidth: mask.width, height: mask.height)
+        var garment = mask.cropped(to: crop)
+        let skin = body.cropped(to: crop)
+
+        garment = garment.subtracting(skin.dilated(radius: 1))
+        garment = garment.opened(radius: max(1, size / 160))
+            .keepingLargestComponents(maxCount: maxComponents, minRelativeArea: 0.08)
+        var repaint = AlphaMask(width: garment.width, height: garment.height)
+        if bridge > 0 {
+            let closed = garment.dilated(radius: bridge).eroded(radius: bridge)
+            let bridged = closed.added(comparedTo: garment)
+            // Only bridge across skin (an arm over the jacket), never background.
+            repaint = bridged.multiplied(by: skin.thresholded(128))
+        }
+        let withBridges = garment.union(repaint)
+        let holesClosed = withBridges.fillingHoles(maxHoleFraction: 0.04)
+        repaint = repaint.union(holesClosed.added(comparedTo: withBridges))
+        // Paste back into a full-size mask.
+        var out = AlphaMask(width: mask.width, height: mask.height)
+        var paint = AlphaMask(width: mask.width, height: mask.height)
+        for y in 0..<holesClosed.height {
+            for x in 0..<holesClosed.width {
+                out[crop.minX + x, crop.minY + y] = holesClosed[x, y]
+                paint[crop.minX + x, crop.minY + y] = repaint[x, y]
+            }
+        }
+        return (out, repaint.setCount() > 0 ? paint : nil)
     }
 
     /// The photographed person's head height (from the face: eye-to-chin is
@@ -188,7 +234,10 @@ public final class GarmentExtractor: @unchecked Sendable {
         // An instance can contain several disconnected objects; split them.
         let objectMasks = masks.flatMap { BackgroundKeyer.split($0, minAreaFraction: 0.004) }
         for raw in objectMasks {
-            let mask = raw.fillingHoles(maxHoleFraction: 0.02)
+            let opened = raw.opened(radius: max(1, Int(Double(max(image.width, image.height)) * 0.0025)))
+                .keepingLargestComponents(maxCount: 1, minRelativeArea: 0)
+            let mask = opened.fillingHoles(maxHoleFraction: 0.04)
+            let repaint = mask.added(comparedTo: opened)
             guard Double(mask.setCount()) >= minArea else { continue }
             // Trust the parser's vote only when it clearly covers the object.
             var label: ParserLabel?
@@ -207,7 +256,8 @@ public final class GarmentExtractor: @unchecked Sendable {
             case .sunglasses?: name = "Sunglasses"
             default: name = category.displayName
             }
-            if let piece = makePiece(bitmap: bitmap, mask: mask, category: category, baseName: name, pose: nil, origin: .object) {
+            if let piece = makePiece(bitmap: bitmap, mask: mask, category: category, baseName: name, pose: nil, origin: .object,
+                                     repaint: repaint.setCount() > 0 ? repaint : nil) {
                 pieces.append(piece)
             }
         }
@@ -253,13 +303,20 @@ public final class GarmentExtractor: @unchecked Sendable {
 
     // MARK: Piece construction
 
-    func makePiece(bitmap: RGBABitmap, mask fullMask: AlphaMask, category: GarmentCategory, baseName: String, pose: PoseJoints?, origin: ExtractedPiece.Origin) -> ExtractedPiece? {
+    func makePiece(bitmap: RGBABitmap, mask fullMask: AlphaMask, category: GarmentCategory, baseName: String, pose: PoseJoints?,
+                   origin: ExtractedPiece.Origin, repaint fullRepaint: AlphaMask? = nil) -> ExtractedPiece? {
         guard let box = fullMask.boundingBox(threshold: 100) else { return nil }
         let padding = max(4, Int(Double(max(box.width, box.height)) * 0.03))
         let crop = box.expanded(by: padding, clampedToWidth: bitmap.width, height: bitmap.height)
-        let source = bitmap.cropped(to: crop)
+        var source = bitmap.cropped(to: crop)
         let mask = fullMask.cropped(to: crop)
         guard source.width > 2, source.height > 2 else { return nil }
+        if let fullRepaint {
+            // Paint over covered or closed-up areas with the surrounding fabric.
+            let repaint = fullRepaint.cropped(to: crop)
+            let known = mask.thresholded(200).subtracting(repaint)
+            GapFiller.fill(pixels: &source.pixels, width: source.width, height: source.height, region: repaint, known: known)
+        }
         let localPose = pose?.translated(by: CGPoint(x: crop.minX, y: crop.minY))
         let anchors = AnchorEstimator.estimate(category: category, mask: mask, pose: localPose)
         let cutout = CutoutComposer.compose(source: source, mask: mask)

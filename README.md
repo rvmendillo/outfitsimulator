@@ -16,6 +16,9 @@ scaled to your real proportions**. Everything runs on-device.
   - every piece is separated by an on-device Core ML clothing parser (top, trousers, skirt, dress,
     shoes, hat, sunglasses, bag, scarf, belt), with edges refined by Apple Vision; flat-lays use
     Vision subject lifting (with a background-keying fallback);
+  - each piece is cleaned up automatically: stray shapes (hands, neck, ankles, slivers of background)
+    are removed, and fabric hidden behind an arm or a hand is repainted from the surrounding fabric,
+    so pieces look whole;
   - pieces go straight into the closet, named by colour and category;
   - each photo of a person is re-dressed on your avatar *as photographed*, and the closet is mixed
     into new complete outfits (top + bottom or dress, shoes, layers, accessories) that use the new

@@ -339,6 +339,51 @@ public struct AlphaMask: Equatable, Sendable {
         return AlphaMask(width: width, height: height, values: out)
     }
 
+    /// Morphological erosion (square structuring element): min filter.
+    public func eroded(radius: Int) -> AlphaMask {
+        guard radius > 0 else { return self }
+        var temp = [UInt8](repeating: 0, count: values.count)
+        for y in 0..<height {
+            for x in 0..<width {
+                var m: UInt8 = 255
+                for xx in Swift.max(0, x - radius)...Swift.min(width - 1, x + radius) {
+                    m = Swift.min(m, values[y * width + xx])
+                }
+                temp[y * width + x] = m
+            }
+        }
+        var out = temp
+        for y in 0..<height {
+            for x in 0..<width {
+                var m: UInt8 = 255
+                for yy in Swift.max(0, y - radius)...Swift.min(height - 1, y + radius) {
+                    m = Swift.min(m, temp[yy * width + x])
+                }
+                out[y * width + x] = m
+            }
+        }
+        return AlphaMask(width: width, height: height, values: out)
+    }
+
+    /// Opening (erode then dilate): removes slivers and thin stray shapes
+    /// narrower than about `2 * radius` pixels while keeping the main shape.
+    public func opened(radius: Int) -> AlphaMask {
+        guard radius > 0 else { return self }
+        // Keep the original soft edge wherever the opened shape survives.
+        let core = eroded(radius: radius).dilated(radius: radius)
+        var out = values
+        for i in 0..<out.count where core.values[i] < 128 { out[i] = Swift.min(out[i], core.values[i]) }
+        return AlphaMask(width: width, height: height, values: out)
+    }
+
+    /// Pixels set in `self` but not in `other` (both thresholded).
+    public func added(comparedTo other: AlphaMask, threshold: UInt8 = AlphaMask.defaultThreshold) -> AlphaMask {
+        precondition(other.width == width && other.height == height, "mask size mismatch")
+        var out = [UInt8](repeating: 0, count: values.count)
+        for i in 0..<out.count where values[i] >= threshold && other.values[i] < threshold { out[i] = 255 }
+        return AlphaMask(width: width, height: height, values: out)
+    }
+
     /// Morphological dilation (square structuring element) of the binary mask.
     public func dilated(radius: Int, threshold: UInt8 = AlphaMask.defaultThreshold) -> AlphaMask {
         guard radius > 0 else { return self }

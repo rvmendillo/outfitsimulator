@@ -173,8 +173,10 @@ public final class GarmentExtractor: @unchecked Sendable {
         let skin = body.cropped(to: crop)
 
         garment = garment.subtracting(skin.dilated(radius: 1))
+        // Shoes: drop anything under 15% of a shoe (ground, socks); same rule
+        // as the sole measurement, so nothing visible hangs below the soles.
         garment = garment.opened(radius: max(1, size / 160))
-            .keepingLargestComponents(maxCount: maxComponents, minRelativeArea: 0.08)
+            .keepingLargestComponents(maxCount: maxComponents, minRelativeArea: category == .shoes ? 0.15 : 0.08)
         var repaint = AlphaMask(width: garment.width, height: garment.height)
         if bridge > 0 {
             let closed = garment.dilated(radius: bridge).eroded(radius: bridge)

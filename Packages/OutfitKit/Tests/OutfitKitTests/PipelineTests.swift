@@ -85,7 +85,10 @@ final class PipelineTests: XCTestCase {
                 XCTAssertLessThan(Double(box.minY), avatar.eyeY, "hat sits on the head")
                 XCTAssertEqual(Double(box.midX), 0, accuracy: 0.08)
             case .shoes:
-                XCTAssertEqual(Double(box.maxY), avatar.floorY, accuracy: 0.03, "shoes on the floor")
+                // The visible soles (not the transparent padding) touch the floor.
+                let solid = try XCTUnwrap(piece.mask.boundingBox(threshold: 128))
+                let soles = fit.apply(CGPoint(x: solid.centerX, y: Double(solid.maxY + 1)))
+                XCTAssertEqual(Double(soles.y), avatar.floorY, accuracy: 0.03, "shoes on the floor")
                 XCTAssertLessThan(Double(box.width), 0.3)
             case .top:
                 XCTAssertLessThan(Double(box.minY), avatar.shoulderY)
